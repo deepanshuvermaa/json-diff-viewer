@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>JSON Diff Viewer</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:'Inter',sans-serif;background:#f7f7f7;color:#333;line-height:1.6}
+.container{max-width:1200px;margin:0 auto;padding:0 20px}
+.hero{text-align:center;padding:48px 20px 32px}
+.hero h1{font-size:2.2rem;font-weight:700;margin-bottom:8px}
+.hero h1 span{color:#f69251}
+.hero p{color:#666;font-size:1.05rem;max-width:560px;margin:0 auto}
+.card{background:#fff;border-radius:12px;padding:24px;box-shadow:0 2px 8px rgba(0,0,0,.06);margin-bottom:24px}
+.editors{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.editor-col label{display:flex;justify-content:space-between;align-items:center;font-weight:600;margin-bottom:8px;font-size:.9rem}
+.editor-col textarea{width:100%;height:260px;font-family:'JetBrains Mono',monospace;font-size:.85rem;border:2px solid #e8e8e8;border-radius:8px;padding:12px;resize:vertical;transition:border-color .2s}
+.editor-col textarea:focus{outline:none;border-color:#f69251}
+.editor-col textarea.error{border-color:#e74c3c}
+.error-msg{color:#e74c3c;font-size:.8rem;margin-top:4px;min-height:20px}
+.btn{font-family:'Inter',sans-serif;font-weight:500;border:none;border-radius:8px;padding:10px 20px;cursor:pointer;font-size:.9rem;transition:opacity .2s}
+.btn:hover{opacity:.85}
+.btn-primary{background:#f69251;color:#fff}
+.btn-secondary{background:#e8e8e8;color:#333}
+.btn-sm{padding:6px 12px;font-size:.78rem;border-radius:6px}
+.actions{display:flex;gap:10px;justify-content:center;margin-top:20px;flex-wrap:wrap}
+.stats-bar{display:flex;gap:16px;justify-content:center;flex-wrap:wrap;padding:16px;background:#fff;border-radius:10px;box-shadow:0 2px 8px rgba(0,0,0,.06);margin-bottom:24px}
+.stat{font-size:.85rem;font-weight:500;padding:4px 12px;border-radius:6px}
+.stat-added{background:#d4edda;color:#155724}
+.stat-removed{background:#f8d7da;color:#721c24}
+.stat-changed{background:#fff3cd;color:#856404}
+.stat-unchanged{background:#e8e8e8;color:#555}
+.diff-tree{font-family:'JetBrains Mono',monospace;font-size:.82rem}
+.diff-row{padding:6px 12px;border-radius:6px;margin-bottom:2px;display:flex;align-items:baseline;gap:12px}
+.diff-row.added{background:#d4edda}
+.diff-row.removed{background:#f8d7da}
+.diff-row.changed{background:#fff3cd}
+.diff-path{color:#666;min-width:200px;word-break:break-all}
+.diff-value{flex:1;word-break:break-all}
+.diff-value .old{text-decoration:line-through;opacity:.7}
+.diff-value .arrow{margin:0 6px;color:#999}
+#results{display:none}
+@media(max-width:768px){.editors{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="hero">
+    <h1>JSON <span>Diff</span> Viewer</h1>
+    <p>Paste two JSON objects to instantly see a visual, color-coded diff with full path references and JSON Patch export.</p>
+  </div>
+  <div class="card">
+    <div class="editors">
+      <div class="editor-col">
+        <label>Original <button class="btn btn-secondary btn-sm" onclick="formatJSON('left')">Format</button></label>
+        <textarea id="left" placeholder='{"name": "Alice", "age": 30}'></textarea>
+        <div class="error-msg" id="left-err"></div>
+      </div>
+      <div class="editor-col">
+        <label>Modified <button class="btn btn-secondary btn-sm" onclick="formatJSON('right')">Format</button></label>
+        <textarea id="right" placeholder='{"name": "Bob", "age": 31}'></textarea>
+        <div class="error-msg" id="right-err"></div>
+      </div>
+    </div>
+    <div class="actions">
+      <button class="btn btn-primary" onclick="compare()">Compare</button>
+      <button class="btn btn-secondary" onclick="swap()">⇄ Swap</button>
+      <button class="btn btn-secondary" id="copyBtn" onclick="copyPatch()" style="display:none">Copy JSON Patch</button>
+    </div>
+  </div>
+  <div id="results">
+    <div class="stats-bar" id="stats"></div>
+    <div class="card">
+      <div class="diff-tree" id="diffTree"></div>
+    </div>
+  </div>
+</div>
+<script>
+let lastPatch=[];
+function formatJSON(id){
+  const ta=document.getElementById(id),err=document.getElementById(id+'-err');
+  try{ta.value=JSON.stringify(JSON.parse(ta.value),null,2);ta.classList.remove('error');err.textContent=''}
+  catch(e){ta.classList.add('error');err.textContent='Invalid JSON: '+e.message}
+}
+function swap(){const l=document.getElementById('left'),r=document.getElementById('right');[l.value,r.value]=[r.value,l.value]}
+function compare(){
+  const lEl=document.getElementById('left'),rEl=document.getElementById('right');
+  const lErr=document.getElementById('left-err'),rErr=document.getElementById('right-err');
+  let a,b,valid=true;
+  lEl.classList.remove('error');rEl.classList.remove('error');lErr.textContent='';rErr.textContent='';
+  try{a=JSON.parse(lEl.value)}catch(e){lEl.classList.add('error');lErr.textContent='Invalid JSON: '+e.message;valid=false}
+  try{b=JSON.parse(rEl.value)}catch(e){rEl.classList.add('error');rErr.textContent='Invalid JSON: '+e.message;valid=false}
+  if(!valid)return;
+  const diffs=[];lastPatch=[];
+  diffObj(a,b,'',diffs,lastPatch);
+  render(diffs);
+}
+function diffObj(a,b,path,diffs,patch){
+  const aType=typeOf(a),bType=typeOf(b);
+  if(aType!==bType||aType==='primitive'){
+    if(JSON.stringify(a)!==JSON.stringify(b)){
+      if(a===undefined){diffs.push({type:'added',path:path||'(root)',val:b});patch.push({op:'add',path:toPointer(path),value:b})}
+      else if(b===undefined){diffs.push({type:'removed',path:path||'(root)',val:a});patch.push({op:'remove',path:toPointer(path)})}
+      else{diffs.push({type:'changed',path:path||'(root)',oldVal:a,newVal:b});patch.push({op:'replace',path:toPointer(path),value:b})}
+    }else{diffs.push({type:'unchanged',path:path||'(root)',val:a})}
+    return;
+  }
+  if(aType==='array'){
+    const len=Math.max(a.length,b.length);
+    for(let i=0;i<len;i++) diffObj(a[i],b[i],path+'['+i+']',diffs,patch);
+    return;
+  }
+  const keys=new Set([...Object.keys(a),...Object.keys(b)]);
+  for(const k of keys) diffObj(a[k],b[k],path?(path+'.'+k):k,diffs,patch);
+}
+function typeOf(v){if(v===null||v===undefined)return'primitive';if(Array.isArray(v))return'array';if(typeof v==='object')return'object';return'primitive'}
+function toPointer(p){return'/'+p.replace(/\[(\d+)\]/g,'/$1').replace(/\./g,'/')}
+function render(diffs){
+  const counts={added:0,removed:0,changed:0,unchanged:0};
+  diffs.forEach(d=>counts[d.type]++);
+  document.getElementById('stats').innerHTML=
+    `<span class="stat stat-added">+${counts.added} added</span>`+
+    `<span class="stat stat-removed">-${counts.removed} removed</span>`+
+    `<span class="stat stat-changed">~${counts.changed} changed</span>`+
+    `<span class="stat stat-unchanged">${counts.unchanged} unchanged</span>`;
+  let html='';
+  for(const d of diffs){
+    const cls=d.type==='unchanged'?'':'diff-row '+d.type;
+    let val='';
+    if(d.type==='changed') val=`<span class="old">${esc(JSON.stringify(d.oldVal))}</span><span class="arrow">→</span>${esc(JSON.stringify(d.newVal))}`;
+    else if(d.type==='added') val=`${esc(JSON.stringify(d.val))}`;
+    else if(d.type==='removed') val=`${esc(JSON.stringify(d.val))}`;
+    else val=`${esc(JSON.stringify(d.val))}`;
+    html+=`<div class="diff-row ${d.type}"><span class="diff-path">${esc(d.path)}</span><span class="diff-value">${val}</span></div>`;
+  }
+  document.getElementById('diffTree').innerHTML=html;
+  document.getElementById('results').style.display='block';
+  document.getElementById('copyBtn').style.display='inline-block';
+}
+function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
+function copyPatch(){navigator.clipboard.writeText(JSON.stringify(lastPatch,null,2)).then(()=>{const b=document.getElementById('copyBtn');b.textContent='Copied!';setTimeout(()=>b.textContent='Copy JSON Patch',1500)})}
+</script>
+</body>
+</html>
